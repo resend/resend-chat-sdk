@@ -523,11 +523,17 @@ export class ResendAdapter
   private async findLatestInboxEmail(
     thread: ResendInboxThreadId
   ): Promise<string> {
-    const emails = await this.listAllInboxThreadEmails(thread);
-    const latestInbound = emails
-      .filter((email) => email.direction === "inbound")
-      .at(-1);
-    const emailId = (latestInbound ?? emails.at(-1))?.id;
+    let latestInboundId: string | undefined;
+    let lastId: string | undefined;
+    for await (const page of this.inboxThreadPages(thread)) {
+      for (const email of page) {
+        lastId = email.id;
+        if (email.direction === "inbound") {
+          latestInboundId = email.id;
+        }
+      }
+    }
+    const emailId = latestInboundId ?? lastId;
     if (!emailId) {
       throw new Error(
         `Inbox thread ${thread.threadId} has no email to reply to`
@@ -558,21 +564,20 @@ export class ResendAdapter
     return { emails: response.data.data, hasMore: response.data.has_more };
   }
 
-  /** List every email of an inbox thread, oldest first. */
-  private async listAllInboxThreadEmails(
+  /** Yield pages of inbox emails, oldest first. */
+  private async *inboxThreadPages(
     thread: ResendInboxThreadId
-  ): Promise<ResendInboxEmail[]> {
-    const emails: ResendInboxEmail[] = [];
+  ): AsyncGenerator<ResendInboxEmail[]> {
     let after: string | undefined;
     for (;;) {
       const page = await this.listInboxThreadEmails(thread, {
         limit: MAX_PAGE_SIZE,
         after,
       });
-      emails.push(...page.emails);
+      yield page.emails;
       after = page.emails.at(-1)?.id;
       if (!(page.hasMore && after)) {
-        return emails;
+        return;
       }
     }
   }
@@ -807,11 +812,18 @@ export class ResendAdapter
       };
     }
 
-    const all = await this.listAllInboxThreadEmails(thread);
-    const emails = all.slice(-limit);
+    let emails: ResendInboxEmail[] = [];
+    let hasOlder = false;
+    for await (const page of this.inboxThreadPages(thread)) {
+      emails.push(...page);
+      if (emails.length > limit) {
+        hasOlder = true;
+        emails = emails.slice(-limit);
+      }
+    }
     return {
       emails,
-      nextCursor: all.length > limit ? emails[0]?.id : undefined,
+      nextCursor: hasOlder ? emails[0]?.id : undefined,
     };
   }
 
