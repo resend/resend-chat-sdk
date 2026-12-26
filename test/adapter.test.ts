@@ -978,6 +978,27 @@ describe("ResendAdapter with an inbox", () => {
     );
   });
 
+  it("keeps the latest inbound reply target across outbound-only pages", async () => {
+    mockInboxEmailList
+      .mockResolvedValueOnce({
+        data: { has_more: true, data: [inboxEmail] },
+        error: null,
+      })
+      .mockResolvedValueOnce({
+        data: {
+          has_more: false,
+          data: [{ id: "email_2", direction: "outbound" }],
+        },
+        error: null,
+      });
+
+    await adapter.postMessage(CHAT_THREAD_ID, "Following up.");
+
+    expect(mockInboxEmailReply).toHaveBeenCalledWith(
+      expect.objectContaining({ emailId: EMAIL_ID })
+    );
+  });
+
   it("throws when the inbox thread has no email", async () => {
     mockInboxEmailList.mockResolvedValue({
       data: { object: "list", has_more: false, data: [] },
@@ -1060,12 +1081,24 @@ describe("ResendAdapter with an inbox", () => {
       expect(result.nextCursor).toBe("email_2");
     });
 
+    it("keeps the newest emails across multiple page boundaries", async () => {
+      mockInboxEmailList
+        .mockResolvedValueOnce(listPage(["a", "b", "c"], true))
+        .mockResolvedValueOnce(listPage(["d", "e"], true))
+        .mockResolvedValueOnce(listPage(["f"], false));
+
+      const result = await adapter.fetchMessages(CHAT_THREAD_ID, { limit: 3 });
+
+      expect(result.messages.map((m) => m.id)).toEqual(["d", "e", "f"]);
+      expect(result.nextCursor).toBe("d");
+    });
+
     it("has no cursor when the newest emails are the whole thread", async () => {
       mockInboxEmailList.mockResolvedValueOnce(
         listPage(["email_1", "email_2"], false)
       );
 
-      const result = await adapter.fetchMessages(CHAT_THREAD_ID);
+      const result = await adapter.fetchMessages(CHAT_THREAD_ID, { limit: 2 });
 
       expect(result.messages).toHaveLength(2);
       expect(result.nextCursor).toBeUndefined();
